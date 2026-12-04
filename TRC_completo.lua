@@ -257,4 +257,340 @@ task.spawn(function()
 	while Gui.Parent do
 		if cdOn and feat("nocooldown") then
 			pcall(function() zeroCd(LocalPlayer) end)
-			if LocalPlayer.Char
+			if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
+end
+task.wait(0.25)
+end
+end)
+local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
+toggle(cdRow, false, function(on) cdOn = on; toast(on and "No cooldown: ON" or "No cooldown: OFF") end)
+
+end
+do
+local mvCard = card(OtherPage, 4, "MOVEMENT")
+
+-- No stun
+local stunOn = false
+local lastSpeed = 16
+local function stunName(n)
+n = string.lower(n)
+return n:find("stun") or n:find("frozen") or n:find("freeze") or n:find("paraly")
+end
+local function clearStun()
+local ch = LocalPlayer.Character
+if not ch then return end
+local hum = ch:FindFirstChildOfClass("Humanoid")
+local hrp = ch:FindFirstChild("HumanoidRootPart")
+local stunned = false
+local objs = ch:GetDescendants()
+objs[#objs + 1] = ch
+objs[#objs + 1] = LocalPlayer
+for _, o in ipairs(objs) do
+if o:IsA("BoolValue") and stunName(o.Name) and o.Value then
+stunned = true
+pcall(function() o.Value = false end)
+elseif (o:IsA("NumberValue") or o:IsA("IntValue")) and stunName(o.Name) and o.Value ~= 0 then
+stunned = true
+pcall(function() o.Value = 0 end)
+end
+pcall(function()
+for k, v in pairs(o:GetAttributes()) do
+if stunName(k) then
+if v == true then stunned = true; o:SetAttribute(k, false)
+elseif type(v) == "number" and v ~= 0 then stunned = true; o:SetAttribute(k, 0) end
+end
+end
+end)
+end
+if hum then
+if hum.PlatformStand then stunned = true; hum.PlatformStand = false end
+if hum.WalkSpeed > 0 then lastSpeed = hum.WalkSpeed else stunned = true; hum.WalkSpeed = lastSpeed end
+end
+if stunned and hrp and hrp.Anchored then hrp.Anchored = false end
+end
+task.spawn(function()
+while Gui.Parent do
+if stunOn and feat("nostun") then pcall(clearStun) end
+task.wait(0.1)
+end
+end)
+local stunRow = settingRow(mvCard, 1, "No stun", "Removes stun, freeze and paralysis effects", 76)
+toggle(stunRow, false, function(on) stunOn = on; toast(on and "No stun: ON" or "No stun: OFF") end)
+
+-- No jump cooldown
+local jumpOn = false
+local function jumpCdName(n)
+n = string.lower(n)
+return n:find("jump") and (n:find("cool") or n:find("delay") or n:find("debounce"))
+end
+local function zeroJump(root)
+local objs = root:GetDescendants()
+objs[#objs + 1] = root
+for _, o in ipairs(objs) do
+if jumpCdName(o.Name) then
+if o:IsA("BoolValue") then pcall(function() o.Value = false end)
+elseif o:IsA("NumberValue") or o:IsA("IntValue") then pcall(function() o.Value = 0 end) end
+end
+pcall(function()
+for k, v in pairs(o:GetAttributes()) do
+if jumpCdName(k) then
+if v == true then o:SetAttribute(k, false)
+elseif type(v) == "number" then o:SetAttribute(k, 0) end
+end
+end
+end)
+end
+end
+task.spawn(function()
+while Gui.Parent do
+if jumpOn and feat("nojump") then
+pcall(function() zeroJump(LocalPlayer) end)
+if LocalPlayer.Character then pcall(function() zeroJump(LocalPlayer.Character) end) end
+end
+task.wait(0.25)
+end
+end)
+connect(UserInputService.JumpRequest, function()
+if not (jumpOn and feat("nojump")) then return end
+local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+if hum and hum.Health > 0 and hum.FloorMaterial ~= Enum.Material.Air then
+hum.Jump = true
+hum:ChangeState(Enum.HumanoidStateType.Jumping)
+end
+end)
+local jumpRow = settingRow(mvCard, 2, "No jump cooldown", "Jump again as soon as you touch the ground", 76)
+toggle(jumpRow, false, function(on) jumpOn = on; toast(on and "No jump cooldown: ON" or "No jump cooldown: OFF") end)
+
+end
+do
+local feCard = card(OtherPage, 5, "FE - OTHERS SEE IT")
+local feNote = row(feCard, 1, 70)
+pill(feNote, "NOTE", UDim2.new(0, 64, 0, 25), UDim2.new(0, 18, 0.5, -12))
+label(feNote, {Position = UDim2.new(0, 96, 0, 0), Size = UDim2.new(1, -112, 1, 0), Text = "These move YOUR character, so everyone in the server sees them.", Font = F.med, TextSize = 12, TextColor3 = C.dim, TextWrapped = true})
+
+local function getHum()
+local ch = LocalPlayer.Character
+return ch and ch:FindFirstChildOfClass("Humanoid")
+end
+local function getHrp()
+local ch = LocalPlayer.Character
+return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+-- Velocidad
+local speedOn, desiredSpeed, origSpeed = false, 32, nil
+local speedRow = settingRow(feCard, 2, "Custom speed", "Run faster", 76)
+toggle(speedRow, false, function(on)
+speedOn = on
+local hum = getHum()
+if on then origSpeed = hum and hum.WalkSpeed
+elseif hum and origSpeed then hum.WalkSpeed = origSpeed end
+end)
+slider(feCard, 3, "Speed", 16, 150, 32, function(v) desiredSpeed = v end)
+
+-- Salto
+local jumpPOn, desiredJump = false, 100
+local jumpPRow = settingRow(feCard, 4, "Custom jump", "Jump higher", 76)
+toggle(jumpPRow, false, function(on) jumpPOn = on end)
+slider(feCard, 5, "Jump power", 50, 250, 100, function(v) desiredJump = v end)
+
+connect(RunService.Heartbeat, function()
+local hum = getHum()
+if not hum then return end
+if speedOn then hum.WalkSpeed = desiredSpeed end
+if jumpPOn then
+if hum.UseJumpPower then hum.JumpPower = desiredJump
+else hum.JumpHeight = desiredJump ^ 2 / (2 * workspace.Gravity) end
+end
+end)
+
+-- Fly (botones arriba/abajo en pantalla)
+local flyOn, flySpeed, flyUp, flyDown = false, 60, false, false
+local bv, bg
+local function flyStop()
+if bv then bv:Destroy(); bv = nil end
+if bg then bg:Destroy(); bg = nil end
+local hum = getHum()
+if hum then hum.AutoRotate = true end
+end
+local function flyStart()
+local hrp = getHrp()
+if not hrp then return end
+bv = new("BodyVelocity", {MaxForce = Vector3.new(1e9, 1e9, 1e9), Velocity = Vector3.new()}, hrp)
+bg = new("BodyGyro", {MaxTorque = Vector3.new(1e9, 1e9, 1e9), P = 9e4, CFrame = hrp.CFrame}, hrp)
+local hum = getHum()
+if hum then hum.AutoRotate = false end
+end
+local function flyBtn(text, yOff, setter)
+local b = new("TextButton", {
+Size = UDim2.new(0, 64, 0, 64), Position = UDim2.new(1, -90, 0.5, yOff), BackgroundColor3 = Color3.fromRGB(30, 30, 35),
+Text = text, Font = F.bold, TextSize = 24, TextColor3 = C.white, AutoButtonColor = false, Visible = false, ZIndex = 35,
+}, Gui)
+corner(b, 32)
+stroke(b, C.white, 0.5, 1.5)
+b.MouseButton1Down:Connect(function() setter(true) end)
+b.MouseButton1Up:Connect(function() setter(false) end)
+b.MouseLeave:Connect(function() setter(false) end)
+return b
+end
+local upBtn = flyBtn("^", -80, function(v) flyUp = v end)
+local downBtn = flyBtn("v", 0, function(v) flyDown = v end)
+local flyRow = settingRow(feCard, 6, "Fly", "Use the joystick + up/down buttons", 76)
+toggle(flyRow, false, function(on)
+flyOn = on
+upBtn.Visible, downBtn.Visible = on, on
+if on then flyStart() else flyStop() end
+end)
+slider(feCard, 7, "Fly speed", 20, 200, 60, function(v) flySpeed = v end)
+connect(RunService.Heartbeat, function()
+if not flyOn then return end
+local hrp, hum, cam = getHrp(), getHum(), workspace.CurrentCamera
+if not (hrp and hum and cam) then return end
+if not (bv and bv.Parent) then flyStart() end
+if not (bv and bg) then return end
+local vy = (flyUp and 1 or 0) - (flyDown and 1 or 0)
+bv.Velocity = hum.MoveDirection * flySpeed + Vector3.new(0, vy * flySpeed, 0)
+bg.CFrame = CFrame.new(hrp.Position, hrp.Position + cam.CFrame.LookVector)
+end)
+
+-- Noclip
+local noclipOn = false
+local noclipSaved = {}
+connect(RunService.Stepped, function()
+local ch = LocalPlayer.Character
+if not ch then return end
+if noclipOn then
+for _, p in ipairs(ch:GetDescendants()) do
+if p:IsA("BasePart") and p.CanCollide then
+noclipSaved[p] = true
+p.CanCollide = false
+end
+end
+end
+end)
+local noclipRow = settingRow(feCard, 8, "Noclip", "Walk through walls", 76)
+toggle(noclipRow, false, function(on)
+noclipOn = on
+if not on then
+for p in pairs(noclipSaved) do pcall(function() p.CanCollide = true end) end
+noclipSaved = {}
+end
+end)
+
+-- Spin
+local spinOn = false
+connect(RunService.Heartbeat, function()
+if not spinOn then return end
+local hrp = getHrp()
+if hrp then hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(14), 0) end
+end)
+local spinRow = settingRow(feCard, 9, "Spin", "Spin your character", 76)
+toggle(spinRow, false, function(on) spinOn = on end)
+
+end
+do
+local abCard = card(OtherPage, 6, "ABILITY COPY")
+local abNote = row(abCard, 1, 85)
+pill(abNote, "HOW", UDim2.new(0, 64, 0, 25), UDim2.new(0, 18, 0.5, -12))
+label(abNote, {Position = UDim2.new(0, 96, 0, 0), Size = UDim2.new(1, -112, 1, 0), Text = "1) Turn on Record. 2) Press Change on a character and use its abilities. 3) Change to another one and press the saved abilities.", Font = F.med, TextSize = 12, TextColor3 = C.dim, TextWrapped = true})
+local abRecRow = settingRow(abCard, 2, "Record abilities", "Saves what you use under the last Change character", 76)
+
+local abListRow = row(abCard, 3, 230)
+local abEmpty = label(abListRow, {Size = UDim2.new(1, 0, 1, 0), Text = "No abilities saved yet", Font = F.med, TextSize = 13, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Center})
+local abScroll = new("ScrollingFrame", {
+Size = UDim2.new(1, -20, 1, -20), Position = UDim2.new(0, 10, 0, 10), BackgroundTransparency = 1, BorderSizePixel = 0,
+ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.fromRGB(200, 200, 205), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y,
+}, abListRow)
+new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, abScroll)
+
+local abRecorded, abCount, abTotal = {}, {}, 0
+local abRecOn, abHooked = false, false
+local ABIL = {abilities = true}
+
+local function abSig(args)
+local t = {}
+for i = 1, args.n do t[#t + 1] = typeof(args[i]) .. ":" .. tostring(args[i]) end
+return table.concat(t, "|")
+end
+
+local function abOnRecord(remote, args)
+local ch = shared.TRC_LastChar or "Unknown"
+local sig = abSig(args)
+local key = ch .. "|" .. remote.Name .. "|" .. sig
+if abRecorded[key] then return end
+abRecorded[key] = true
+abCount[ch] = (abCount[ch] or 0) + 1
+abTotal += 1
+abEmpty.Visible = false
+local short = sig
+if #short > 34 then short = string.sub(short, 1, 34) .. ".." end
+local b = new("TextButton", {Size = UDim2.new(1, -6, 0, 44), BackgroundColor3 = Color3.fromRGB(30, 30, 35), Text = "", AutoButtonColor = false, LayoutOrder = abTotal}, abScroll)
+corner(b, 12)
+stroke(b, C.white, 0.92, 1)
+label(b, {Position = UDim2.new(0, 16, 0, 0), Size = UDim2.new(1, -90, 1, 0), Text = ch .. "  #" .. abCount[ch] .. "   " .. short, Font = F.semi, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd})
+label(b, {Position = UDim2.new(1, -66, 0, 0), Size = UDim2.new(0, 54, 1, 0), Text = "USE", Font = F.bold, TextSize = 12, TextColor3 = C.dim, TextXAlignment = Enum.TextXAlignment.Right})
+b.MouseButton1Click:Connect(function()
+local ok = pcall(function() remote:FireServer(table.unpack(args, 1, args.n)) end)
+toast(ok and ("Used: " .. ch .. " #" .. abCount[ch]) or "Could not use that ability")
+end)
+end
+
+local function abSetupHook()
+if abHooked then return true end
+if not (hookmetamethod and getnamecallmethod and newcclosure) then return false end
+local old
+old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+local m = getnamecallmethod()
+if abRecOn and m == "FireServer" and typeof(self) == "Instance" and ABIL[self.Name] and not (checkcaller and checkcaller()) then
+local args = table.pack(...)
+task.defer(function() pcall(abOnRecord, self, args) end)
+end
+return old(self, ...)
+end))
+abHooked = true
+return true
+end
+
+local abRecTg
+abRecTg = toggle(abRecRow, false, function(on)
+if on then
+local ok, res = pcall(abSetupHook)
+if not (ok and res) then
+toast("Your executor can't record abilities")
+abRecTg.Set(false, true)
+return
+end
+end
+abRecOn = on
+toast(on and "Recording abilities: ON" or "Recording abilities: OFF")
+end)
+
+local abClearRow = settingRow(abCard, 4, "Clear saved", "Delete all saved abilities", 76)
+lightButton(abClearRow, "Clear", UDim2.new(0, 110, 0, 42), UDim2.new(1, -125, 0.5, -21), function()
+for _, c in ipairs(abScroll:GetChildren()) do
+if c:IsA("TextButton") then c:Destroy() end
+end
+abRecorded, abCount, abTotal = {}, {}, 0
+abEmpty.Visible = true
+toast("Saved abilities cleared")
+end, true)
+
+end
+local fillCard = card(OtherPage, 7, "SCRIPTS")
+for i = 1, 3 do
+local r = settingRow(fillCard, i, "Script " .. i, "Placeholder - coming soon", 76)
+lightButton(r, "Soon", UDim2.new(0, 110, 0, 42), UDim2.new(1, -125, 0.5, -21), function() toast("Script " .. i .. " - coming soon") end, true)
+end
+
+end
+
+]==]
+do local a='local fpsCard = card(FxPage, 1, "FPS COUNTER")'
+local i,j=src:find(a,1,true)
+if i then src=src:sub(1,i-1)..OTHER..src:sub(i) end end
+src=src:gsub("executions %+= 1",function()return 'executions += 1 shared.TRC_LastChar = data.Display'end,1)
+local f,e=loadstring(src)
+if not f then warn(e)return end
+local ok,e2=pcall(f)
+if not ok then warn(e2)end
