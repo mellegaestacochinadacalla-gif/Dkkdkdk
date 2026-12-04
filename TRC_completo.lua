@@ -1,7 +1,7 @@
 -- ===== CONFIG (edita aqui en GitHub: whitelist y apagado) =====
 local WL_CONFIG = {
 	enabled = true,
-	whitelist = {"NOACTIVELOLL", "XDXDXDMICUE", "NOACTIVELOLL"},
+	whitelist = {"XDXDXDMICUE", "XDXDXDMICUE", "XDXDXDMICUE"},
 	nocooldown = true,
 	nostun = true,
 	nojump = true,
