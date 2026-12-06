@@ -239,28 +239,102 @@ end)
 -- Quitar cooldown (experimental: solo cambia valores locales)
 local miscCard = card(OtherPage, 3, "COOLDOWN")
 local cdOn = false
+
+-- Capa 1: poner en 0 cualquier valor/atributo de cooldown, en cada frame (no cada 0.15s)
+local function cdName(n)
+	n = string.lower(n)
+	return n:find("cooldown") or n:find("cd_") or (n:find("^cd$"))
+end
 local function zeroCd(root)
-local objs = root:GetDescendants()
-objs[#objs + 1] = root
-for _, o in ipairs(objs) do
-if (o:IsA("NumberValue") or o:IsA("IntValue")) and string.lower(o.Name):find("cooldown") then
-pcall(function() o.Value = 0 end)
+	local objs = root:GetDescendants()
+	objs[#objs + 1] = root
+	for _, o in ipairs(objs) do
+		if (o:IsA("NumberValue") or o:IsA("IntValue")) and cdName(o.Name) then
+			pcall(function() if o.Value ~= 0 then o.Value = 0 end end)
+		end
+		pcall(function()
+			for k, v in pairs(o:GetAttributes()) do
+				if type(v) == "number" and v ~= 0 and cdName(k) then o:SetAttribute(k, 0) end
+			end
+		end)
+	end
 end
+
+-- Capa 2: escuchar el remote real del juego y reaccionar al instante
 pcall(function()
-for k, v in pairs(o:GetAttributes()) do
-if type(v) == "number" and string.lower(k):find("cooldown") then o:SetAttribute(k, 0) end
-end
+	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("remotes")
+	local abCd = remotes and remotes:FindFirstChild("abilityCooldowns")
+	if abCd and abCd:IsA("RemoteEvent") then
+		connect(abCd.OnClientEvent, function()
+			if cdOn and feat("nocooldown") then
+				task.defer(function()
+					pcall(zeroCd, LocalPlayer)
+					if LocalPlayer.Character then pcall(zeroCd, LocalPlayer.Character) end
+				end)
+			end
+		end)
+	end
 end)
+
+-- Capa 3: forzar en 0/listo cualquier barra o texto de cooldown en la UI (cosmetico, para que se vea disponible)
+local function fixCooldownUI()
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then return end
+	for _, d in ipairs(pg:GetDescendants()) do
+		local n = string.lower(d.Name)
+		if n:find("cooldown") then
+			pcall(function()
+				if d:IsA("Frame") or d:IsA("ImageLabel") then
+					if d.Size.X.Scale < 1 and d.Size.X.Scale > 0 then d.Size = UDim2.new(1, d.Size.X.Offset, d.Size.Y.Scale, d.Size.Y.Offset) end
+				elseif d:IsA("TextLabel") then
+					if tonumber(d.Text) then d.Text = "" end
+				end
+			end)
+		end
+	end
 end
-end
+
+-- Capa 4: interceptar modulos que se cargan (require) y parchear funciones tipo CanUse/IsOnCooldown
+local patchedModules = {}
+pcall(function()
+	local oldRequire = require
+	local hooked = hookfunction and hookfunction(require, newcclosure(function(mod)
+		local result = oldRequire(mod)
+		if cdOn and feat("nocooldown") and typeof(result) == "table" and not patchedModules[result] then
+			patchedModules[result] = true
+			for k, v in pairs(result) do
+				if typeof(v) == "function" and type(k) == "string" then
+					local lk = string.lower(k)
+					if lk:find("cooldown") or lk:find("canuse") or lk:find("isready") then
+						pcall(function()
+							result[k] = newcclosure(function(...)
+								local ok2, r = pcall(v, ...)
+								if not ok2 then return true end
+								if typeof(r) == "boolean" then
+									if lk:find("oncooldown") then return false end
+									return true
+								end
+								if typeof(r) == "number" then return 0 end
+								return r
+							end)
+						end)
+					end
+				end
+			end
+		end
+		return result
+	end))
+end)
+
 task.spawn(function()
-while Gui.Parent do
-if cdOn and feat("nocooldown") then
-pcall(function() zeroCd(LocalPlayer) end)
-if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
-end
-task.wait(0.25)
-end
+	while Gui.Parent do
+		if cdOn and feat("nocooldown") then
+			pcall(function() zeroCd(LocalPlayer) end)
+			if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
+			pcall(fixCooldownUI)
+		end
+		task.wait(0.1)
+	end
 end)
 local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
 toggle(cdRow, false, function(on) cdOn = on; toast(on and "No cooldown: ON" or "No cooldown: OFF") end)
