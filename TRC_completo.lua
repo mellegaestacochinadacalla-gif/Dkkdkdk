@@ -304,75 +304,89 @@ task.spawn(function()
 		task.wait(0.1)
 	end
 end)
--- Capa 4: escaneo puntual (no hook permanente) de modulos ya cargados,
--- buscando funciones tipo CanUse/IsOnCooldown/IsReady para parchearlas.
--- Se repite solo cuando hace falta: al activar, al reaparecer (nueva ronda), o con Rescan.
-local function scanAndPatch()
-	if not (feat and feat("nocooldown")) then return end
-	local roots = {}
-	local RS = game:GetService("ReplicatedStorage")
-	if RS then roots[#roots + 1] = RS end
-	local ok, ps = pcall(function() return LocalPlayer:FindFirstChild("PlayerScripts") end)
-	if ok and ps then roots[#roots + 1] = ps end
-	local patched = 0
-	for _, root in ipairs(roots) do
-		for _, d in ipairs(root:GetDescendants()) do
-			if d:IsA("ModuleScript") then
-				local ok2, mod = pcall(require, d)
-				if ok2 and typeof(mod) == "table" then
-					for k, v in pairs(mod) do
-						if typeof(v) == "function" and type(k) == "string" then
-							local lk = string.lower(k)
-							if lk:find("cooldown") or lk:find("canuse") or lk:find("isready") then
-								local already = rawget(mod, "__trc_patched_" .. k)
-								if not already then
-									pcall(function()
-										mod[k] = newcclosure(function(...)
-											local ok3, r = pcall(v, ...)
-											if not ok3 then return true end
-											if typeof(r) == "boolean" then
-												if lk:find("oncooldown") then return false end
-												return true
-											end
-											if typeof(r) == "number" then return 0 end
-											return r
-										end)
-										rawset(mod, "__trc_patched_" .. k, true)
-										patched = patched + 1
-									end)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	return patched
-end
-connect(LocalPlayer.CharacterAdded, function()
-	task.wait(1)
-	pcall(scanAndPatch)
-end)
+local miscCard = card(OtherPage, 3, "COOLDOWN")
+local cdOn = false
 
-local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
-toggle(cdRow, false, function(on)
-	cdOn = on
-	toast(on and "No cooldown: ON" or "No cooldown: OFF")
-	if on then
-		task.spawn(function()
-			local n = pcall(scanAndPatch)
-			toast("Cooldown scan listo")
+-- Capa 1: poner en 0 cualquier valor/atributo de cooldown, en cada frame (no cada 0.15s)
+local function cdName(n)
+	n = string.lower(n)
+	return n:find("cooldown") or n:find("cd_") or (n:find("^cd$"))
+end
+local function zeroCd(root)
+	local objs = root:GetDescendants()
+	objs[#objs + 1] = root
+	for _, o in ipairs(objs) do
+		if (o:IsA("NumberValue") or o:IsA("IntValue")) and cdName(o.Name) then
+			pcall(function() if o.Value ~= 0 then o.Value = 0 end end)
+		end
+		pcall(function()
+			for k, v in pairs(o:GetAttributes()) do
+				if type(v) == "number" and v ~= 0 and cdName(k) then o:SetAttribute(k, 0) end
+			end
+		end)
+	end
+end
+
+-- Capa 2: escuchar el remote real del juego y reaccionar al instante
+pcall(function()
+	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("remotes")
+	local abCd = remotes and remotes:FindFirstChild("abilityCooldowns")
+	if abCd and abCd:IsA("RemoteEvent") then
+		connect(abCd.OnClientEvent, function()
+			if cdOn and feat("nocooldown") then
+				task.defer(function()
+					pcall(zeroCd, LocalPlayer)
+					if LocalPlayer.Character then pcall(zeroCd, LocalPlayer.Character) end
+				end)
+			end
 		end)
 	end
 end)
-local rescanRow = settingRow(miscCard, 2, "Rescan", "Vuelve a buscar cooldowns (usa esto si cambia el mapa o la ronda)", 76)
-lightButton(rescanRow, "Rescan", UDim2.new(0, 110, 0, 42), UDim2.new(1, -125, 0.5, -21), function()
-	task.spawn(function()
-		pcall(scanAndPatch)
-		toast("Rescan hecho")
-	end)
-end, true)
+
+-- Capa 3: forzar en 0/listo cualquier barra o texto de cooldown en la UI (cosmetico, para que se vea disponible)
+local function fixCooldownUI()
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then return end
+	for _, d in ipairs(pg:GetDescendants()) do
+		local n = string.lower(d.Name)
+		if n:find("cooldown") then
+			pcall(function()
+				if d:IsA("Frame") or d:IsA("ImageLabel") then
+					if d.Size.X.Scale < 1 and d.Size.X.Scale > 0 then d.Size = UDim2.new(1, d.Size.X.Offset, d.Size.Y.Scale, d.Size.Y.Offset) end
+				elseif d:IsA("TextLabel") then
+					if tonumber(d.Text) then d.Text = "" end
+				end
+			end)
+		end
+	end
+end
+
+task.spawn(function()
+	while Gui.Parent do
+		if cdOn and feat("nocooldown") then
+			pcall(function() zeroCd(LocalPlayer) end)
+			if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
+			pcall(fixCooldownUI)
+		end
+		task.wait(0.1)
+	end
+end)
+local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
+toggle(cdRow, false, function(on) cdOn = on; toast(on and "No cooldown: ON" or "No cooldown: OFF") end)
+
+local forceRow = settingRow(miscCard, 2, "Force last ability", "Fires the last ability recorded in Ability Copy, bypassing any local wait", 76)
+lightButton(forceRow, "Force", UDim2.new(0, 110, 0, 42), UDim2.new(1, -125, 0.5, -21), function()
+	local lib = shared.TRC_AbilityLib
+	local ch = shared.TRC_LastChar
+	local list = lib and ch and lib[ch]
+	if not list or #list == 0 then
+		toast("No recorded abilities yet. Use Ability Copy tab first.")
+		return
+	end
+	local last = list[#list]
+	local ok = pcall(function() last.remote:FireServer(table.unpack(last.args, 1, last.args.n)) end)
+	toast(ok and ("Forced: " .. ch) or "Could not fire that ability")
+end)
 
 end
 do
@@ -616,6 +630,8 @@ new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.Layout
 local abRecorded, abCount, abTotal = {}, {}, 0
 local abRecOn, abHooked = false, false
 local ABIL = {abilities = true}
+local abLib = shared.TRC_AbilityLib or {}
+shared.TRC_AbilityLib = abLib
 
 local function abSig(args)
 local t = {}
@@ -629,6 +645,8 @@ local sig = abSig(args)
 local key = ch .. "|" .. remote.Name .. "|" .. sig
 if abRecorded[key] then return end
 abRecorded[key] = true
+abLib[ch] = abLib[ch] or {}
+table.insert(abLib[ch], {remote = remote, args = args, sig = sig})
 abCount[ch] = (abCount[ch] or 0) + 1
 abTotal += 1
 abEmpty.Visible = false
