@@ -236,29 +236,54 @@ cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, head.Position), 0.4
 end
 end)
 
--- Quitar cooldown (experimental: solo cambia valores locales)
+-- Quitar cooldown (experimental: solo cambia valores locales de tu cliente)
 local miscCard = card(OtherPage, 3, "COOLDOWN")
 local cdOn = false
 
--- Capa 1: poner en 0 cualquier valor/atributo de cooldown, en cada frame (no cada 0.15s)
 local function cdName(n)
 	n = string.lower(n)
-	return n:find("cooldown") or n:find("cd_") or (n:find("^cd$"))
+	return n:find("cooldown") or n:find("cd_") or n:find("^cd$") or n:find("debounce") or n:find("wait") or n:find("lock") or n:find("timer")
 end
-local function zeroCd(root)
-	local objs = root:GetDescendants()
-	objs[#objs + 1] = root
-	for _, o in ipairs(objs) do
-		if (o:IsA("NumberValue") or o:IsA("IntValue")) and cdName(o.Name) then
-			pcall(function() if o.Value ~= 0 then o.Value = 0 end end)
+
+-- Capa 1 (evento, no polling): engancha cada valor/atributo relevante UNA vez
+-- y lo corrige al instante cuando cambia, en vez de revisar todo el arbol cada rato.
+local cdHooked = setmetatable({}, {__mode = "k"})
+local function hookCdValue(o)
+	if cdHooked[o] then return end
+	cdHooked[o] = true
+	connect(o:GetPropertyChangedSignal("Value"), function()
+		if cdOn and feat("nocooldown") and o.Value ~= 0 then
+			pcall(function() o.Value = 0 end)
 		end
-		pcall(function()
-			for k, v in pairs(o:GetAttributes()) do
-				if type(v) == "number" and v ~= 0 and cdName(k) then o:SetAttribute(k, 0) end
-			end
-		end)
+	end)
+	if cdOn and feat("nocooldown") and o.Value ~= 0 then pcall(function() o.Value = 0 end) end
+end
+local cdAttrHooked = setmetatable({}, {__mode = "k"})
+local function hookCdAttrs(o)
+	if cdAttrHooked[o] then return end
+	cdAttrHooked[o] = true
+	for k, v in pairs(o:GetAttributes()) do
+		if type(v) == "number" and cdName(k) then
+			connect(o:GetAttributeChangedSignal(k), function()
+				local val = o:GetAttribute(k)
+				if cdOn and feat("nocooldown") and val ~= 0 then pcall(function() o:SetAttribute(k, 0) end) end
+			end)
+			if cdOn and feat("nocooldown") and v ~= 0 then pcall(function() o:SetAttribute(k, 0) end) end
+		end
 	end
 end
+local function scanForCd(o)
+	if (o:IsA("NumberValue") or o:IsA("IntValue")) and cdName(o.Name) then hookCdValue(o) end
+	hookCdAttrs(o)
+end
+local function hookTree(root)
+	scanForCd(root)
+	for _, d in ipairs(root:GetDescendants()) do scanForCd(d) end
+	connect(root.DescendantAdded, function(d) task.defer(scanForCd, d) end)
+end
+hookTree(LocalPlayer)
+if LocalPlayer.Character then hookTree(LocalPlayer.Character) end
+connect(LocalPlayer.CharacterAdded, function(ch) task.defer(hookTree, ch) end)
 
 -- Capa 2: escuchar el remote real del juego y reaccionar al instante
 pcall(function()
@@ -268,109 +293,43 @@ pcall(function()
 		connect(abCd.OnClientEvent, function()
 			if cdOn and feat("nocooldown") then
 				task.defer(function()
-					pcall(zeroCd, LocalPlayer)
-					if LocalPlayer.Character then pcall(zeroCd, LocalPlayer.Character) end
+					for o in pairs(cdHooked) do pcall(function() if o.Value ~= 0 then o.Value = 0 end end) end
 				end)
 			end
 		end)
 	end
 end)
 
--- Capa 3: forzar en 0/listo cualquier barra o texto de cooldown en la UI (cosmetico, para que se vea disponible)
-local function fixCooldownUI()
-	local pg = LocalPlayer:FindFirstChild("PlayerGui")
-	if not pg then return end
-	for _, d in ipairs(pg:GetDescendants()) do
-		local n = string.lower(d.Name)
-		if n:find("cooldown") then
-			pcall(function()
-				if d:IsA("Frame") or d:IsA("ImageLabel") then
-					if d.Size.X.Scale < 1 and d.Size.X.Scale > 0 then d.Size = UDim2.new(1, d.Size.X.Offset, d.Size.Y.Scale, d.Size.Y.Offset) end
-				elseif d:IsA("TextLabel") then
-					if tonumber(d.Text) then d.Text = "" end
-				end
-			end)
+-- Capa 3 (evento, no polling): arregla la barra/texto de cooldown en la UI cuando cambia, no cada rato
+local uiHooked = setmetatable({}, {__mode = "k"})
+local function fixOne(d)
+	if not (cdOn and feat("nocooldown")) then return end
+	pcall(function()
+		if d:IsA("Frame") or d:IsA("ImageLabel") then
+			if d.Size.X.Scale < 1 and d.Size.X.Scale > 0 then d.Size = UDim2.new(1, d.Size.X.Offset, d.Size.Y.Scale, d.Size.Y.Offset) end
+		elseif d:IsA("TextLabel") then
+			if tonumber(d.Text) then d.Text = "" end
 		end
-	end
+	end)
 end
-
+local function hookUi(d)
+	if uiHooked[d] then return end
+	local n = string.lower(d.Name)
+	if not cdName(n) then return end
+	uiHooked[d] = true
+	if d:IsA("Frame") or d:IsA("ImageLabel") then
+		connect(d:GetPropertyChangedSignal("Size"), function() fixOne(d) end)
+	elseif d:IsA("TextLabel") then
+		connect(d:GetPropertyChangedSignal("Text"), function() fixOne(d) end)
+	end
+	fixOne(d)
+end
 task.spawn(function()
-	while Gui.Parent do
-		if cdOn and feat("nocooldown") then
-			pcall(function() zeroCd(LocalPlayer) end)
-			if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
-			pcall(fixCooldownUI)
-		end
-		task.wait(0.1)
-	end
-end)
-local miscCard = card(OtherPage, 3, "COOLDOWN")
-local cdOn = false
-
--- Capa 1: poner en 0 cualquier valor/atributo de cooldown, en cada frame (no cada 0.15s)
-local function cdName(n)
-	n = string.lower(n)
-	return n:find("cooldown") or n:find("cd_") or (n:find("^cd$"))
-end
-local function zeroCd(root)
-	local objs = root:GetDescendants()
-	objs[#objs + 1] = root
-	for _, o in ipairs(objs) do
-		if (o:IsA("NumberValue") or o:IsA("IntValue")) and cdName(o.Name) then
-			pcall(function() if o.Value ~= 0 then o.Value = 0 end end)
-		end
-		pcall(function()
-			for k, v in pairs(o:GetAttributes()) do
-				if type(v) == "number" and v ~= 0 and cdName(k) then o:SetAttribute(k, 0) end
-			end
-		end)
-	end
-end
-
--- Capa 2: escuchar el remote real del juego y reaccionar al instante
-pcall(function()
-	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("remotes")
-	local abCd = remotes and remotes:FindFirstChild("abilityCooldowns")
-	if abCd and abCd:IsA("RemoteEvent") then
-		connect(abCd.OnClientEvent, function()
-			if cdOn and feat("nocooldown") then
-				task.defer(function()
-					pcall(zeroCd, LocalPlayer)
-					if LocalPlayer.Character then pcall(zeroCd, LocalPlayer.Character) end
-				end)
-			end
-		end)
-	end
+	local pg = LocalPlayer:WaitForChild("PlayerGui")
+	for _, d in ipairs(pg:GetDescendants()) do hookUi(d) end
+	connect(pg.DescendantAdded, function(d) task.defer(hookUi, d) end)
 end)
 
--- Capa 3: forzar en 0/listo cualquier barra o texto de cooldown en la UI (cosmetico, para que se vea disponible)
-local function fixCooldownUI()
-	local pg = LocalPlayer:FindFirstChild("PlayerGui")
-	if not pg then return end
-	for _, d in ipairs(pg:GetDescendants()) do
-		local n = string.lower(d.Name)
-		if n:find("cooldown") then
-			pcall(function()
-				if d:IsA("Frame") or d:IsA("ImageLabel") then
-					if d.Size.X.Scale < 1 and d.Size.X.Scale > 0 then d.Size = UDim2.new(1, d.Size.X.Offset, d.Size.Y.Scale, d.Size.Y.Offset) end
-				elseif d:IsA("TextLabel") then
-					if tonumber(d.Text) then d.Text = "" end
-				end
-			end)
-		end
-	end
-end
-
-task.spawn(function()
-	while Gui.Parent do
-		if cdOn and feat("nocooldown") then
-			pcall(function() zeroCd(LocalPlayer) end)
-			if LocalPlayer.Character then pcall(function() zeroCd(LocalPlayer.Character) end) end
-			pcall(fixCooldownUI)
-		end
-		task.wait(0.1)
-	end
-end)
 local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
 toggle(cdRow, false, function(on) cdOn = on; toast(on and "No cooldown: ON" or "No cooldown: OFF") end)
 
