@@ -294,38 +294,6 @@ local function fixCooldownUI()
 	end
 end
 
--- Capa 4: interceptar modulos que se cargan (require) y parchear funciones tipo CanUse/IsOnCooldown
-local patchedModules = {}
-pcall(function()
-	local oldRequire = require
-	local hooked = hookfunction and hookfunction(require, newcclosure(function(mod)
-		local result = oldRequire(mod)
-		if cdOn and feat("nocooldown") and typeof(result) == "table" and not patchedModules[result] then
-			patchedModules[result] = true
-			for k, v in pairs(result) do
-				if typeof(v) == "function" and type(k) == "string" then
-					local lk = string.lower(k)
-					if lk:find("cooldown") or lk:find("canuse") or lk:find("isready") then
-						pcall(function()
-							result[k] = newcclosure(function(...)
-								local ok2, r = pcall(v, ...)
-								if not ok2 then return true end
-								if typeof(r) == "boolean" then
-									if lk:find("oncooldown") then return false end
-									return true
-								end
-								if typeof(r) == "number" then return 0 end
-								return r
-							end)
-						end)
-					end
-				end
-			end
-		end
-		return result
-	end))
-end)
-
 task.spawn(function()
 	while Gui.Parent do
 		if cdOn and feat("nocooldown") then
@@ -336,8 +304,75 @@ task.spawn(function()
 		task.wait(0.1)
 	end
 end)
+-- Capa 4: escaneo puntual (no hook permanente) de modulos ya cargados,
+-- buscando funciones tipo CanUse/IsOnCooldown/IsReady para parchearlas.
+-- Se repite solo cuando hace falta: al activar, al reaparecer (nueva ronda), o con Rescan.
+local function scanAndPatch()
+	if not (feat and feat("nocooldown")) then return end
+	local roots = {}
+	local RS = game:GetService("ReplicatedStorage")
+	if RS then roots[#roots + 1] = RS end
+	local ok, ps = pcall(function() return LocalPlayer:FindFirstChild("PlayerScripts") end)
+	if ok and ps then roots[#roots + 1] = ps end
+	local patched = 0
+	for _, root in ipairs(roots) do
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("ModuleScript") then
+				local ok2, mod = pcall(require, d)
+				if ok2 and typeof(mod) == "table" then
+					for k, v in pairs(mod) do
+						if typeof(v) == "function" and type(k) == "string" then
+							local lk = string.lower(k)
+							if lk:find("cooldown") or lk:find("canuse") or lk:find("isready") then
+								local already = rawget(mod, "__trc_patched_" .. k)
+								if not already then
+									pcall(function()
+										mod[k] = newcclosure(function(...)
+											local ok3, r = pcall(v, ...)
+											if not ok3 then return true end
+											if typeof(r) == "boolean" then
+												if lk:find("oncooldown") then return false end
+												return true
+											end
+											if typeof(r) == "number" then return 0 end
+											return r
+										end)
+										rawset(mod, "__trc_patched_" .. k, true)
+										patched = patched + 1
+									end)
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return patched
+end
+connect(LocalPlayer.CharacterAdded, function()
+	task.wait(1)
+	pcall(scanAndPatch)
+end)
+
 local cdRow = settingRow(miscCard, 1, "No cooldown", "Experimental - may not work on every ability", 76)
-toggle(cdRow, false, function(on) cdOn = on; toast(on and "No cooldown: ON" or "No cooldown: OFF") end)
+toggle(cdRow, false, function(on)
+	cdOn = on
+	toast(on and "No cooldown: ON" or "No cooldown: OFF")
+	if on then
+		task.spawn(function()
+			local n = pcall(scanAndPatch)
+			toast("Cooldown scan listo")
+		end)
+	end
+end)
+local rescanRow = settingRow(miscCard, 2, "Rescan", "Vuelve a buscar cooldowns (usa esto si cambia el mapa o la ronda)", 76)
+lightButton(rescanRow, "Rescan", UDim2.new(0, 110, 0, 42), UDim2.new(1, -125, 0.5, -21), function()
+	task.spawn(function()
+		pcall(scanAndPatch)
+		toast("Rescan hecho")
+	end)
+end, true)
 
 end
 do
