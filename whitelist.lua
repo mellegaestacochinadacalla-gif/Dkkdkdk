@@ -1,6 +1,6 @@
 return {
 	enabled = true,
-	whitelist = {"XDXDXDMICUE", "JHOANSiiii", "Amigo2"},
+	whitelist = {"XDXDXDMICUE", "JHOANSiiii", "NOACTIVELOLL"},
 	nocooldown = true,
 	nostun = true,
 	nojump = true,
